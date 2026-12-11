@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
+		<title>Caricateri: Origen Uapeani</title>
+		<style>
+html, body, #canvas {
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+body {
+	color: white;
+	background-color: black;
+	overflow: hidden;
+	touch-action: none;
+}
+
+#canvas {
+	display: block;
+}
+
+#canvas:focus {
+	outline: none;
+}
+
+#status, #status-splash, #status-progress {
+	position: absolute;
+	left: 0;
+	right: 0;
+}
+
+#status, #status-splash {
+	top: 0;
+	bottom: 0;
+}
+
+#status {
+	background-color: #120d09;
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	align-items: center;
+	visibility: hidden;
+}
+
+#status-splash {
+	max-height: 100%;
+	max-width: 100%;
+	margin: auto;
+}
+
+#status-splash.show-image--false {
+	display: none;
+}
+
+#status-splash.fullsize--true {
+	height: 100%;
+	width: 100%;
+	object-fit: contain;
+}
+
+#status-splash.use-filter--false {
+	image-rendering: pixelated;
+}
+
+#status-progress, #status-notice {
+	display: none;
+}
+
+#status-progress {
+	bottom: 10%;
+	width: 50%;
+	margin: 0 auto;
+}
+
+#status-notice {
+	background-color: #5b3943;
+	border-radius: 0.5rem;
+	border: 1px solid #9b3943;
+	color: #e0e0e0;
+	font-family: 'Noto Sans', 'Droid Sans', Arial, sans-serif;
+	line-height: 1.3;
+	margin: 0 2rem;
+	overflow: hidden;
+	padding: 1rem;
+	text-align: center;
+	z-index: 1;
+}
+		</style>
+		<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
+<link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
+<link rel="manifest" href="index.manifest.json">
+<script>
+/* SCISSOR_TEST: el motor lo consulta una vez por cuadro y Chrome no lo guarda del lado de la página: cada consulta
+   vacía el búfer de comandos y la página espera a que la GPU termine el cuadro (70 % del hilo principal en la traza).
+   Se lleva aquí con enable/disable y se responde sin preguntar: 12.6 -> 15.5 FPS en la GPU integrada. */
+(function () {
+  if (typeof WebGL2RenderingContext === 'undefined') return;
+  var P = WebGL2RenderingContext.prototype, SC = WebGL2RenderingContext.SCISSOR_TEST, est = new WeakMap();
+  var en = P.enable, dis = P.disable, gp = P.getParameter, ie = P.isEnabled, gc = HTMLCanvasElement.prototype.getContext;
+  P.enable = function (c) { if (c === SC) est.set(this, true); return en.call(this, c); };
+  P.disable = function (c) { if (c === SC) est.set(this, false); return dis.call(this, c); };
+  P.getParameter = function (p) { if (p === SC) { var v = est.get(this); if (v !== undefined) return v; } return gp.call(this, p); };
+  P.isEnabled = function (c) { if (c === SC) { var v = est.get(this); if (v !== undefined) return v; } return ie.call(this, c); };
+  HTMLCanvasElement.prototype.getContext = function () {
+    var ctx = gc.apply(this, arguments);
+    if (ctx && ctx instanceof WebGL2RenderingContext && !this.__tijera) {
+      this.__tijera = true;
+      this.addEventListener('webglcontextlost', function () { est.delete(ctx); });
+      this.addEventListener('webglcontextrestored', function () { est.delete(ctx); });
+    }
+    return ctx;
+  };
+})();
+</script>
+<script>
+/* Programas que Godot compila y nunca usa: al crear cada shader de material, el renderizador de compatibilidad compila
+   todas sus variantes con la combinación por defecto (BASE_PASS sin bandera de lightmap), pero toda pasada de dibujo
+   pone DISABLE_LIGHTMAP o USE_LIGHTMAP*. En ANGLE sobre Direct3D 11 cada uno tardaba 0.5-7 s en enlazar: medido el
+   28-11, 120 programas y 112 de los 123 s de compilar durante la carga. Aquí reciben un programa vacío; si alguno se
+   usara para dibujar, se avisa en la consola con [GL-VACIO]. */
+(function () {
+  if (typeof WebGL2RenderingContext === 'undefined') return;
+  var P = WebGL2RenderingContext.prototype, N = String.fromCharCode(10);
+  var cs = P.createShader, ss = P.shaderSource, at = P.attachShader, up = P.useProgram;
+  var VS = '#version 300 es' + N + 'void main() { gl_Position = vec4(0.0); }' + N;
+  var FS = '#version 300 es' + N + 'precision mediump float;' + N + 'out vec4 c;' + N + 'void main() { c = vec4(0.0); }' + N;
+  var tipo = new WeakMap(), vacio = new WeakMap(), prog = new WeakMap(), avisos = 0;
+  var LM = ['DISABLE_LIGHTMAP', 'USE_LIGHTMAP', 'USE_LIGHTMAP_CAPTURE', 'USE_SH_LIGHTMAP'];
+  function por_defecto(src) {
+    if (typeof src !== 'string' || src.indexOf(N + '#define BASE_PASS' + N) < 0) return false;
+    for (var i = 0; i < LM.length; i++) if (src.indexOf(N + '#define ' + LM[i] + N) >= 0) return false;
+    return true;
+  }
+  function defines(src) {
+    return src.split(N).filter(function (l) { return l.indexOf('#define ') === 0 && l.indexOf(' ', 8) < 0; }).map(function (l) { return l.slice(8); }).join(' ');
+  }
+  P.createShader = function (t) { var s = cs.call(this, t); if (s) tipo.set(s, t); return s; };
+  P.shaderSource = function (s, src) {
+    if (por_defecto(src)) { vacio.set(s, defines(src)); src = tipo.get(s) === this.FRAGMENT_SHADER ? FS : VS; }
+    return ss.call(this, s, src);
+  };
+  P.attachShader = function (p, s) { if (vacio.has(s)) prog.set(p, vacio.get(s)); return at.call(this, p, s); };
+  P.useProgram = function (p) { this.__vacio = p && prog.has(p) ? prog.get(p) : null; return up.call(this, p); };
+  function vigilar(nombre) {
+    var f = P[nombre];
+    P[nombre] = function () {
+      if (this.__vacio !== null && this.__vacio !== undefined && avisos < 5) {
+        avisos++;
+        console.warn('[GL-VACIO] ' + nombre + ' con un programa que se dejó vacío: ' + this.__vacio);
+      }
+      return f.apply(this, arguments);
+    };
+  }
+  ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements'].forEach(vigilar);
+})();
+</script>
+<script>
+/* Estado de WebGL que ya estaba puesto: el renderizador de compatibilidad vuelve a poner en cada dibujo uniformes,
+   texturas y atributos que no cambiaron, y en la web cada llamada cruza a Chrome (el cuadro lo limitan estas llamadas,
+   no la GPU). Medido el 29-11 en Tenochtitlan, por cuadro: uniform1ui 2364 (100 % igual), uniform4fv 1360 (97 %),
+   uniform3fv 2710 (85 %), vertexAttribDivisor 1462 (75 %), bindTexture 1867 (72 %). Aquí se recuerda lo último puesto
+   y no se repite. Los uniformes, por ubicación (cada una es de un programa); atributos y divisores, por VAO. */
+(function () {
+  if (typeof WebGL2RenderingContext === 'undefined') return;
+  var P = WebGL2RenderingContext.prototype, gc = HTMLCanvasElement.prototype.getContext;
+  var AB = WebGL2RenderingContext.ARRAY_BUFFER, T0 = WebGL2RenderingContext.TEXTURE0;
+  var DEF = {}, est = new WeakMap();
+  function nuevo() { return { vao: DEF, buf: null, prog: null, unidad: T0, tex: new Map(), vaos: new WeakMap(), u: new WeakMap() }; }
+  function S(c) { var s = est.get(c); if (!s) { s = nuevo(); est.set(c, s); } return s; }
+  function V(s) { var v = s.vaos.get(s.vao); if (!v) { v = { p: [], d: [], en: [] }; s.vaos.set(s.vao, v); } return v; }
+  var o = {};
+  ['bindVertexArray', 'deleteVertexArray', 'bindBuffer', 'deleteBuffer', 'vertexAttribPointer', 'vertexAttribIPointer',
+   'vertexAttribDivisor', 'enableVertexAttribArray', 'disableVertexAttribArray', 'useProgram', 'activeTexture',
+   'bindTexture', 'deleteTexture'].forEach(function (f) { o[f] = P[f]; });
+  P.bindVertexArray = function (a) { S(this).vao = a || DEF; return o.bindVertexArray.call(this, a); };
+  P.deleteVertexArray = function (a) { var s = S(this); if (a && s.vao === a) s.vao = DEF; return o.deleteVertexArray.call(this, a); };
+  P.bindBuffer = function (t, b) {
+    if (t === AB) { var s = S(this); if (s.buf === b) return; s.buf = b; }
+    return o.bindBuffer.call(this, t, b);
+  };
+  P.deleteBuffer = function (b) { var s = S(this); if (b && s.buf === b) s.buf = null; return o.deleteBuffer.call(this, b); };
+  function puntero(nombre, pre) {
+    return function (i, n, t, a4, a5, a6) {
+      var s = S(this), v = V(s), b = s.buf, k = v.p[i];
+      var cl = pre ? (n + ',' + t + ',' + a4 + ',' + a5 + ',' + a6) : (n + ',' + t + ',' + a4 + ',' + a5);
+      if (k && k.b === b && k.c === cl) return;
+      v.p[i] = { b: b, c: cl };
+      return pre ? o[nombre].call(this, i, n, t, a4, a5, a6) : o[nombre].call(this, i, n, t, a4, a5);
+    };
+  }
+  P.vertexAttribPointer = puntero('vertexAttribPointer', true);
+  P.vertexAttribIPointer = puntero('vertexAttribIPointer', false);
+  P.vertexAttribDivisor = function (i, d) { var v = V(S(this)); if (v.d[i] === d) return; v.d[i] = d; return o.vertexAttribDivisor.call(this, i, d); };
+  P.enableVertexAttribArray = function (i) { var v = V(S(this)); if (v.en[i] === true) return; v.en[i] = true; return o.enableVertexAttribArray.call(this, i); };
+  P.disableVertexAttribArray = function (i) { var v = V(S(this)); if (v.en[i] === false) return; v.en[i] = false; return o.disableVertexAttribArray.call(this, i); };
+  P.useProgram = function (p) { var s = S(this); if (p && s.prog === p) return; s.prog = p; return o.useProgram.call(this, p); };
+  P.activeTexture = function (u) { var s = S(this); if (s.unidad === u) return; s.unidad = u; return o.activeTexture.call(this, u); };
+  P.bindTexture = function (t, x) {
+    var s = S(this), k = s.unidad * 65536 + t;
+    if (x && s.tex.get(k) === x) return;
+    s.tex.set(k, x);
+    return o.bindTexture.call(this, t, x);
+  };
+  P.deleteTexture = function (x) {
+    var s = S(this);
+    if (x) s.tex.forEach(function (v, k) { if (v === x) s.tex.delete(k); });
+    return o.deleteTexture.call(this, x);
+  };
+  /* uniformes de uno a cuatro números sueltos */
+  function suelto(nombre) {
+    var f = P[nombre];
+    P[nombre] = function (l, a, b, c, d) {
+      if (l) {
+        var u = S(this).u, v = u.get(l);
+        if (v && v[0] === a && v[1] === b && v[2] === c && v[3] === d) return;
+        if (v) { v[0] = a; v[1] = b; v[2] = c; v[3] = d; } else u.set(l, [a, b, c, d]);
+      }
+      return f.call(this, l, a, b, c, d);
+    };
+  }
+  ['uniform1f', 'uniform2f', 'uniform3f', 'uniform4f', 'uniform1i', 'uniform1ui', 'uniform2ui', 'uniform3ui', 'uniform4ui'].forEach(suelto);
+  /* uniformes de arreglo, como los llama Emscripten en WebGL2: (ubicación, HEAPF32, desde, cuántos) */
+  function arreglo(nombre, mat) {
+    var f = P[nombre];
+    P[nombre] = function () {
+      var l = arguments[0], d = arguments[mat ? 2 : 1], off = arguments[mat ? 3 : 2], len = arguments[mat ? 4 : 3];
+      if (l && d && d.length !== undefined && (!mat || !arguments[1])) {
+        if (off === undefined) off = 0;
+        if (!len) len = d.length - off;
+        var u = S(this).u, v = u.get(l), i;
+        if (v && v.length === len) {
+          for (i = 0; i < len; i++) if (v[i] !== d[off + i]) break;
+          if (i === len) return;
+          for (; i < len; i++) v[i] = d[off + i];
+        } else {
+          v = new Float32Array(len);
+          for (i = 0; i < len; i++) v[i] = d[off + i];
+          u.set(l, v);
+        }
+      }
+      return f.apply(this, arguments);
+    };
+  }
+  ['uniform1fv', 'uniform2fv', 'uniform3fv', 'uniform4fv'].forEach(function (n) { arreglo(n, false); });
+  ['uniformMatrix3fv', 'uniformMatrix4fv'].forEach(function (n) { arreglo(n, true); });
+  HTMLCanvasElement.prototype.getContext = function () {
+    var ctx = gc.apply(this, arguments);
+    if (ctx && ctx instanceof WebGL2RenderingContext && !this.__cache_gl) {
+      this.__cache_gl = true;
+      this.addEventListener('webglcontextlost', function () { est.delete(ctx); });
+      this.addEventListener('webglcontextrestored', function () { est.delete(ctx); });
+    }
+    return ctx;
+  };
+})();
+</script>
+<style>#uap-carga{position:fixed;left:0;right:0;bottom:10%;text-align:center;color:#eadcc0;font:600 16px system-ui,sans-serif;z-index:20;text-shadow:0 1px 3px #000;pointer-events:none}</style>
+<script>
+/* debajo de la barra, cuánto falta y que la próxima vez abre del almacenamiento del navegador (PWA) */
+window.addEventListener('DOMContentLoaded', function () {
+  var p = document.getElementById('status-progress'); var st = document.getElementById('status');
+  if (!p || !st) return;
+  var t = document.createElement('div'); t.id = 'uap-carga'; document.body.appendChild(t);
+  var t0 = Date.now();
+  var iv = setInterval(function () {
+    if (!document.body.contains(st)) { t.remove(); clearInterval(iv); return; }
+    var secs = (Date.now() - t0) / 1000;
+    var c = +p.value || 0, m = +p.max || 0;
+    if (p.style.display === 'none' || m <= 0) { t.textContent = secs > 2 ? 'Preparando el mundo…' : ''; return; }
+    var txt = 'Cargando ' + (c / 1048576).toFixed(1) + ' de ' + (m / 1048576).toFixed(1) + ' MB';
+    if (c >= m) txt = 'Preparando el mundo…';
+    else if (secs > 6) txt += ' · la próxima vez abrirá más rápido';
+    t.textContent = txt;
+  }, 250);
+});
+</script>
+	</head>
+	<body>
+		<canvas id="canvas">
+			Your browser does not support the canvas tag.
+		</canvas>
+
+		<noscript>
+			Your browser does not support JavaScript.
+		</noscript>
+
+		<div id="status">
+			<img id="status-splash" class="show-image--true fullsize--true use-filter--true" src="index.png" alt="">
+			<progress id="status-progress"></progress>
+			<div id="status-notice"></div>
+		</div>
+
+		<script src="index.js"></script>
+		<script>
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":55085980,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4,"serviceWorker":"index.service.worker.js"};
+const GODOT_THREADS_ENABLED = false;
+const engine = new Engine(GODOT_CONFIG);
+
+(function () {
+	const statusOverlay = document.getElementById('status');
+	const statusProgress = document.getElementById('status-progress');
+	const statusNotice = document.getElementById('status-notice');
+
+	let initializing = true;
+	let statusMode = '';
+
+	function setStatusMode(mode) {
+		if (statusMode === mode || !initializing) {
+			return;
+		}
+		if (mode === 'hidden') {
+			statusOverlay.remove();
+			initializing = false;
+			return;
+		}
+		statusOverlay.style.visibility = 'visible';
+		statusProgress.style.display = mode === 'progress' ? 'block' : 'none';
+		statusNotice.style.display = mode === 'notice' ? 'block' : 'none';
+		statusMode = mode;
+	}
+
+	function setStatusNotice(text) {
+		while (statusNotice.lastChild) {
+			statusNotice.removeChild(statusNotice.lastChild);
+		}
+		const lines = text.split('\n');
+		lines.forEach((line) => {
+			statusNotice.appendChild(document.createTextNode(line));
+			statusNotice.appendChild(document.createElement('br'));
+		});
+	}
+
+	function displayFailureNotice(err) {
+		console.error(err);
+		if (err instanceof Error) {
+			setStatusNotice(err.message);
+		} else if (typeof err === 'string') {
+			setStatusNotice(err);
+		} else {
+			setStatusNotice('An unknown error occurred.');
+		}
+		setStatusMode('notice');
+		initializing = false;
+	}
+
+	const missing = Engine.getMissingFeatures({
+		threads: GODOT_THREADS_ENABLED,
+	});
+
+	if (missing.length !== 0) {
+		if (GODOT_CONFIG['serviceWorker'] && GODOT_CONFIG['ensureCrossOriginIsolationHeaders'] && 'serviceWorker' in navigator) {
+			let serviceWorkerRegistrationPromise;
+			try {
+				serviceWorkerRegistrationPromise = navigator.serviceWorker.getRegistration();
+			} catch (err) {
+				serviceWorkerRegistrationPromise = Promise.reject(new Error('Service worker registration failed.'));
+			}
+			// There's a chance that installing the service worker would fix the issue
+			Promise.race([
+				serviceWorkerRegistrationPromise.then((registration) => {
+					if (registration != null) {
+						return Promise.reject(new Error('Service worker already exists.'));
+					}
+					return registration;
+				}).then(() => engine.installServiceWorker()),
+				// For some reason, `getRegistration()` can stall
+				new Promise((resolve) => {
+					setTimeout(() => resolve(), 2000);
+				}),
+			]).then(() => {
+				// Reload if there was no error.
+				window.location.reload();
+			}).catch((err) => {
+				console.error('Error while registering service worker:', err);
+			});
+		} else {
+			// Display the message as usual
+			const missingMsg = 'Error\nThe following features required to run Godot projects on the Web are missing:\n';
+			displayFailureNotice(missingMsg + missing.join('\n'));
+		}
+	} else {
+		setStatusMode('progress');
+		engine.startGame({
+			'onProgress': function (current, total) {
+				if (current > 0 && total > 0) {
+					statusProgress.value = current;
+					statusProgress.max = total;
+				} else {
+					statusProgress.removeAttribute('value');
+					statusProgress.removeAttribute('max');
+				}
+			},
+		}).then(() => {
+			setStatusMode('hidden');
+		}, displayFailureNotice);
+	}
+}());
+		</script>
+	</body>
+</html>
+
